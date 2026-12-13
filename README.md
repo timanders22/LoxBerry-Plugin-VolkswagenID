@@ -20,6 +20,12 @@ Plug-in-Hybrid führt das Plugin beide.
 > gegen Attrappen, sondern gegen **echte Objekte der Bibliothek**. Deshalb
 > 0.9.x und nicht 1.0.0, und deshalb sind schreibende Befehle ab Werk gesperrt.
 
+## Neu in 0.9.57
+
+- Gemeinsames Sprachmodul 1.5.1 (Beitrag von Liver64, AWM-Abfuhr PR #4): Ist das Plugin Sonos4Lox auf demselben LoxBerry installiert und sind dort Zonen eingerichtet, wird die Sonos-Zone (Sprachausgabe und weitere Ausgabeziele) aus einer Liste gewählt statt von Hand eingetippt. Ohne Sonos4Lox bleibt das Eingabefeld. Ein gespeicherter Zonenname, den Sonos4Lox nicht mehr kennt, bleibt erhalten und wählbar.
+- Interne Verweise in Kommentaren vereinheitlicht; am Verhalten ändert sich nichts.
+- In der Oberfläche fehlte an einzelnen Stellen das Leerzeichen zwischen zwei Angaben, weil PHP den Zeilenumbruch hinter `?>` verschluckt (etwa „Zustandaus“ statt „Zustand aus“); berichtigt.
+
 ## Neu in 0.9.55
 
 - **Reiter Test: Liefert das Portal Fahrzeugdaten? (zugesagt in Issue #1):** Mit der Datenquelle Portal steht eine neue Zeile unter *Sind Fahrzeuge erkannt?*. Das Portal nennt ein Fahrzeug schon, wenn nur die Anmeldung steht; Werte liefert es erst, wenn dort für das Fahrzeug ein fortlaufender Datenabruf (Datenpaket) eingerichtet ist. Bis dahin kam nur die Fahrgestellnummer an, und die übrigen Werte blieben ohne Erklärung leer. Jetzt zeigt die Zeile in diesem Fall ein rotes Kreuz und den Hinweis auf die Einrichtung im Portal; der erste Datensatz kommt etwa 15 Minuten danach. Erkannt wird der Fall daran, dass die Bibliothek für das Fahrzeug noch keine Messzeit eines Datensatzes führt (`captured_at`, Bibliothek 0.3.5). Der Vermerk steht nur im Abbild für die Oberfläche; MQTT-Themen und Endpunktfelder bleiben unverändert. Bis der Dienst nach der Aktualisierung einmal abgerufen hat, ist die Zeile grau.

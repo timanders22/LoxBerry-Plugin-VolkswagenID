@@ -1265,7 +1265,7 @@ if ($vw_tvm) { ?>
 <b><?= vw_e($vw_fz['modell'] ? $vw_fz['modell'] : vw_t('ALLG.OHNE_NAMEN')) ?></b>
 (<?= vw_e(vw_t('ALLG.FAHRZEUG')) ?> <?= vw_e($vw_nr) ?><?= !empty($vw_fz['kennzeichen']) ? ', ' . vw_e($vw_fz['kennzeichen']) : '' ?>)
 &middot; <?= vw_e(vw_t('ALLG.SOC')) ?> <b><?= !isset($vw_fz['soc']) || $vw_fz['soc'] === null ? '&ndash;' : vw_e($vw_fz['soc']) . ' %' ?></b>
-&middot; <?= vw_e(vw_t('ALLG.REICHWEITE')) ?> <?= !isset($vw_fz['reichweite_km']) || $vw_fz['reichweite_km'] === null ? '&ndash;' : vw_e($vw_fz['reichweite_km']) . ' km' ?>
+&middot; <?= vw_e(vw_t('ALLG.REICHWEITE')) ?> <?= !isset($vw_fz['reichweite_km']) || $vw_fz['reichweite_km'] === null ? '&ndash;' : vw_e($vw_fz['reichweite_km']) . ' km' ?>&#32;
 &middot; <?= vw_e(vw_t('ALLG.KM')) ?> <?= !isset($vw_fz['kilometerstand']) || $vw_fz['kilometerstand'] === null ? '&ndash;' : vw_e($vw_fz['kilometerstand']) . ' km' ?>
 <?php if (isset($vw_fz['portal_messzeit']) && is_numeric($vw_fz['portal_messzeit']) && (int) $vw_fz['portal_messzeit'] > 0) {
     /* 0.9.44: Messzeit der Portaldaten und ihr Alter JETZT (nicht beim Abruf). */

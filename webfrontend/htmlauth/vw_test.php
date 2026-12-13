@@ -26,7 +26,7 @@ function vw_pruefungen($netz = true)
 
     /* ---- Liegt eine Upgrade-Marke? ----
      *
-     * Zu jeder Regel gehoert das Werkzeug, das sie findet (CLAUDE.md,
+     * Zu jeder Regel gehoert das Werkzeug, das sie findet (Hausregeln,
      * Abschnitt 6). Eine GELTENDE Marke sieht man hier nie - dann zeigt die
      * Seite nur den Hinweis auf die Aktualisierung. Diese Zeile ist fuer den
      * Rest: keine Marke (gruen), eine liegengebliebene, die nicht mehr gilt
