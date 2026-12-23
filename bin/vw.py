@@ -5260,6 +5260,10 @@ def dienst(einmal: bool = False) -> int:
             cc.shutdown()
         except Exception:  # noqa: BLE001
             pass
+        # Die Bibliothek haelt den Prozess sonst fest, bis ihr Offline-Timer je Fahrzeug ablaeuft.
+        for faden in threading.enumerate():
+            if isinstance(faden, threading.Timer):
+                faden.cancel()
         rechte_sichern()
     _LOG.info("Dienst beendet.")
     return 0

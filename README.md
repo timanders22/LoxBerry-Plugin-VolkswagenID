@@ -20,6 +20,10 @@ Plug-in-Hybrid führt das Plugin beide.
 > gegen Attrappen, sondern gegen **echte Objekte der Bibliothek**. Deshalb
 > 0.9.x und nicht 1.0.0, und deshalb sind schreibende Befehle ab Werk gesperrt.
 
+## Neu in 0.9.59
+
+- **Behoben – Dienst endet sofort:** Nach dem Anhalten blieb der Dienst stehen, bis ein Zeitgeber der Bibliothek ablief; *Dienst anhalten* dauerte deshalb bis zu zehn Sekunden und beendete ihn hart. Er wird jetzt mit abgebrochen.
+
 ## Neu in 0.9.58
 
 - **Behoben – Reihenfolge der Befehle:** Warteten mehrere Befehle gleichzeitig, arbeitete der Dienst sie in zufälliger Reihenfolge ab; aus „aus“ und dann „ein“ konnte „aus“ als letzter Befehl werden. Jetzt gilt die Reihenfolge, in der sie kamen.
