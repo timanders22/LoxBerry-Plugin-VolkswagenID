@@ -92,7 +92,7 @@ vw_wurzel_suchen() {
     return 1
 }
 if [ -n "${LBHOMEDIR:-}" ] && [ -d "$LBHOMEDIR/config/plugins" ] \
-   && [ -d "$LBHOMEDIR/data/plugins" ]; then
+   && [ -d "$LBHOMEDIR/data/plugins" ] && [ -f "$LBHOMEDIR/config/system/general.json" ]; then
     LBHOMEDIR=$(cd "$LBHOMEDIR" && pwd -P)
 else
     LBHOMEDIR=$(vw_wurzel_suchen) || LBHOMEDIR=""

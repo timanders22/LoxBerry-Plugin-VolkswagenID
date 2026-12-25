@@ -466,6 +466,8 @@ function vw_pruefungen($netz = true)
     }
     list($vw_sfs, $vw_sft) = vw_sammel_lage($cfg);
     $zeilen[] = vw_pruefzeile($vw_sfs, vw_t('EINST.F_HAUS_FAHRZEUG'), vw_e($vw_sft));
+    list($vw_sb_ok, $vw_sb_satz) = schaubild_pruefzeile(require __DIR__ . '/schaubild_linie.php');
+    $zeilen[] = vw_pruefzeile($vw_sb_ok ? 1 : 0, vw_t('SCHAUBILD.PRUEFUNG'), vw_e($vw_sb_satz));
     $vw_vz = vw_vorklima_pruefzeile($cfg);
     if ($vw_vz !== null) {
         $zeilen[] = vw_pruefzeile($vw_vz[0] === 2 ? -1 : (int) $vw_vz[0], vw_t('HAUS.VK_FRAGE'), vw_e($vw_vz[1]));

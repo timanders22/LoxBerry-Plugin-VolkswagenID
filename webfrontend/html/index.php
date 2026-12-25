@@ -59,8 +59,11 @@
  * "unveraendert seit N Minuten" schaut.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 require_once __DIR__ . '/vw_lib.php';
+schaubild_band_http('aktion', array('fahrzeug', 'temp', 'prozent', 'ampere', 'name', 'wert'), vw_lesende());
 header('Content-Type: text/plain; charset=utf-8');
 
 /* NICHTS ANLEGEN: der unangemeldete Endpunkt liest nur. */
@@ -76,7 +79,7 @@ if ($vw_soll === '') {
     echo "Die Plugin-Oberflaeche wurde noch nie geoeffnet - es gibt noch kein Token.\n";
     exit;
 }
-if (!hash_equals($vw_soll, $vw_ist)) {
+if (!schaubild_band_frei(hash_equals($vw_soll, $vw_ist))) {
     http_response_code(403);
     echo "FEHLER;OK=0;GRUND=TOKEN\n";
     exit;

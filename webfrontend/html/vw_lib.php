@@ -33,6 +33,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * Hausherrn 12.11.2026): Einstellungen sichern und zurueckspielen nach denselben Regeln wie in den
  * anderen Linien. Die Beschreibung dieser Linie steht in vw_sicherung_beschreibung(). */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.54, Regeln/07)
 require_once __DIR__ . '/uhrabgleich.php';   // gemeinsames Uhrmodul (Frage 95), Abschrift von Werkzeuge/gemeinsam/uhrabgleich.php
 
@@ -255,6 +256,7 @@ function vw_vorgaben()
         'tts'               => ansage_werk_block(),     // Stamm 1.3.2: ab Werk an, nur fuer einen nie gespeicherten Block
         'ansage_regeln' => ansage_regeln_vorgaben(),
         'ansage_token_herkunft' => array(),
+        'schaubild'         => schaubild_vorgaben(),
         'aktionstoken'      => '',
         'wartezeit'         => 8,
         'wartezeit_endpunkt' => 3,
@@ -543,6 +545,9 @@ function vw_abgewiesen_saetze($lage)
             case 'TEMP':
                 $grund = vw_t('EINST.GRUND_TEMP');
                 break;
+            case 'SCHAUBILD':
+                $grund = rtrim(implode(' ', array_map(function ($x) { return schaubild_t($x, array('t' => 'vw_t')); }, $g[1])), '.');
+                break;
             case 'TTS':
                 $grund = ansage_kennung_text(isset($g[1]) ? (string) $g[1] : '', vw_ansage_k());
                 break;
@@ -732,6 +737,11 @@ function vw_config_lesen($erzeugen = true)
             $s4_g = '';
             $s4_r = ansage_regeln_wert($v, $s4_g);
             if ($s4_r !== null) { $fertig['ansage_regeln'] = $s4_r; } else { $abgewiesen['ansage_regeln'] = gettype($v); $gruende['ansage_regeln'] = array('TTS', $s4_g); }
+            continue;
+        }
+        if ($k === 'schaubild') {
+            list($fertig['schaubild'], $vw_sbf) = schaubild_block($v);
+            if ($vw_sbf) { $abgewiesen['schaubild'] = gettype($v); $gruende['schaubild'] = array('SCHAUBILD', $vw_sbf); }
             continue;
         }
         if ($k === 'ansage_token_herkunft') {
@@ -1042,6 +1052,18 @@ function vw_anmeldebremse()
         $erg['lesbar'] = false;
     }
     return $erg;
+}
+
+/** Bis wann die Anmeldung ruht (Unixzeit), 0 = sie ruht nicht. In der Pause fuehrt der Dienst keine Befehle aus. */
+function vw_anmeldepause_bis()
+{
+    $b = vw_anmeldebremse();
+    $cfg = vw_config(false);
+    $quelle = (isset($cfg['quelle']) && $cfg['quelle'] === 'portal') ? 'portal' : 'weconnect';
+    if ($b === null || !$b['lesbar'] || $b['quelle'] !== $quelle || $b['stufe'] < 1 || $b['bis'] <= time()) {
+        return 0;
+    }
+    return $b['bis'];
 }
 
 /** 0.9.50: die Anmeldebremse zuruecksetzen (Datei weg). */
@@ -1619,6 +1641,10 @@ function vw_befehl_absetzen($befehl, $wartezeit = null)
         $wartezeit = (int) $cfg['wartezeit'];
     }
     $wartezeit = max(0, min(30, (int) $wartezeit));
+    $pause = vw_anmeldepause_bis();
+    if ($pause > 0) {
+        return array(0, sprintf(vw_t('ALLG.BEF_PAUSE'), date('d.m.Y H:i', $pause)));
+    }
 
     $ordner = $p['datadir'] . '/befehle';
     if (!is_dir($ordner) && !@mkdir($ordner, 0775, true) && !is_dir($ordner)) {
@@ -1635,6 +1661,7 @@ function vw_befehl_absetzen($befehl, $wartezeit = null)
      * Warteschlange. Der Dienst faende dort einen Befehl, den er nicht deuten
      * kann. Deshalb zuerst kodieren und den Rueckgabewert ansehen - so, wie es
      * vw_config_write() weiter oben schon tut. */
+    $befehl['ts'] = time();
     $vw_js = json_encode($befehl);
     if ($vw_js === false) {
         return array(0, vw_t('ALLG.BEF_JSON'));
@@ -3228,6 +3255,7 @@ function vw_sicherung_beschreibung()
         'ansage_regeln' => sicherung_block(array_keys(ansage_regeln_vorgaben())) + array(
             'pruefen' => function ($w) { $g = ''; return ansage_regeln_wert($w, $g) === null ? vw_t('EINST.SICH_REGELN') : ''; },
             'wandeln' => function ($w) { $g = ''; return ansage_regeln_wert($w, $g); }),
+        'schaubild' => schaubild_sicherung_knoten(array('t' => 'vw_t')),
         /* O6 (Durchgang 02.10.2026) und 0.9.44: die Zugangsdaten samt Anmeldung am Portal. */
         'zugang' => sicherung_block(array('email', 'passwort', 'spin', 'portal_email', 'portal_passwort')),
     );
@@ -3611,7 +3639,7 @@ function vw_neue_schluessel_0933()
                  'signal_ausfall', 'signal_vorklima',
                  /* 0.9.35 */ 'haus_fahrzeug_ein', 'kabel_soc', 'kabel_uhr', 'kabel_abfahrt_min', 'signal_kabel',
                  'vorklima_min_soc', 'vorklima_nur_kabel',
-                 /* 0.9.44 */ 'quelle', 'portal_marke');
+                 /* 0.9.44 */ 'quelle', 'portal_marke', 'schaubild');
 }
 
 /** Sind Zugangsdaten eingetragen? (E-Mail und Passwort - seit 0.9.44 die der
@@ -3963,6 +3991,11 @@ function vw_befehl_annehmen($aktion, array $param, $fahrzeug, $quelle)
         // Nicht stillschweigend einreihen: ohne laufenden Dienst passiert nichts.
         return $raus('DIENST_LAEUFT_NICHT', 503, array('SET;OK=0;GRUND=DIENST_LAEUFT_NICHT',
             "Der Abrufdienst laeuft nicht. Reiter Einstellungen, Knopf 'Dienst starten'."));
+    }
+    $pause = vw_anmeldepause_bis();
+    if ($pause > 0) {
+        return $raus('ANMELDEPAUSE', 503, array('SET;OK=0;GRUND=ANMELDEPAUSE',
+            'Die Anmeldung bei Volkswagen ruht bis ' . date('d.m.Y H:i', $pause) . '. Der Befehl wurde nicht angenommen.'));
     }
     // MQTT wartet nie (E3, Quittung "uebergeben"); HTTP wie bisher (Einstellung 'wartezeit_endpunkt').
     list($erg, $meldung) = vw_befehl_absetzen($befehl, $mqtt ? 0 : (int) $cfg['wartezeit_endpunkt']);

@@ -64,6 +64,12 @@ case "$3" in
         fi ;;
 esac
 
+# plugininstall.pl ruft beim Entfernen jedes data/system/uninstall/<name>* auf; $2 ist der Name des entfernten Plugins.
+if [ -n "$2" ] && [ "$2" != "volkswagenid" ]; then
+    echo "<INFO> Deinstallation von '$2' - dieses Skript gehoert zu 'volkswagenid' und tut nichts."
+    exit 0
+fi
+
 ARGV3=$3
 ARGV5=$5
 PFOLDER="${ARGV3:-volkswagenid}"
@@ -99,7 +105,7 @@ vw_wurzel_suchen() {
     done
     return 1
 }
-if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ] || [ ! -d "$BASE/data/plugins" ]; then
+if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ] || [ ! -d "$BASE/data/plugins" ] || [ ! -f "$BASE/config/system/general.json" ]; then
     BASE=$(vw_wurzel_suchen "$(dirname "$(readlink -f "$0")")") || BASE=""
 fi
 if [ -z "$BASE" ]; then

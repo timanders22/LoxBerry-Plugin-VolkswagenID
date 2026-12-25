@@ -2417,6 +2417,12 @@ def befehl_ausfuehren(fahrzeuge: list, cfg: dict, b: dict) -> tuple[int, str, di
         _BREMSE.verwerfen()
     return (ok, meldung, zusatz)
 
+def befehl_alter(b: dict, mtime: float | None) -> int | None:
+    """Sekunden seit dem Einreihen (ts, sonst Aenderungszeit der Datei); None = unbekannt."""
+    seit = ganz(b.get("ts"), 0) or int(mtime or 0)
+    return int(time.time() - seit) if seit > 0 else None
+
+
 def warteschlange(fahrzeuge: list, cfg: dict) -> bool:
     """Arbeitet alle vorliegenden Befehle ab. True, wenn ein Sofortabruf
     angefordert wurde."""
@@ -2430,6 +2436,10 @@ def warteschlange(fahrzeuge: list, cfg: dict) -> bool:
     for datei in sorted(ORDNER_BEFEHLE.glob("*.json")):
         b = json_lesen(datei)
         kennung = datei.stem
+        try:
+            mtime = datei.stat().st_mtime
+        except OSError:
+            mtime = None
         # NUR WER DIE DATEI WEGNIMMT, FUEHRT AUS (C3, Durchgang 02.10.2026).
         # Bis 0.9.26 stand hier "except OSError: pass": liefen zwei Dienste,
         # lasen beide dieselbe Datei, der zweite scheiterte am Loeschen -
@@ -2446,6 +2456,14 @@ def warteschlange(fahrzeuge: list, cfg: dict) -> bool:
             continue
         if not b:
             antwort_schreiben(kennung, 0, "Befehlsdatei war leer oder unlesbar.")
+            continue
+        alter = befehl_alter(b, mtime)
+        if alter is None or not -5 <= alter <= VERFALL_BEFEHL:
+            antwort_schreiben(kennung, 0,
+                              f"Der Befehl ist verfallen (Alter {alter} s, erlaubt sind "
+                              f"{VERFALL_BEFEHL} s) und wird nicht mehr ausgefuehrt.")
+            _LOG.warning("Befehl %s (%s) verfallen, Alter %s s - nicht ausgefuehrt.",
+                         kennung, b.get("aktion"), alter)
             continue
         try:
             ok, meldung, zusatz = befehl_ausfuehren(fahrzeuge, cfg, b)
@@ -4701,6 +4719,7 @@ GRENZE_ABRUF = 180
 # noch der Takt weitergezaehlt. 120 s sind reichlich fuer eine Anfrage, die
 # normalerweise unter einer Sekunde beantwortet wird.
 GRENZE_BEFEHL = 120
+VERFALL_BEFEHL = 300
 
 
 class Zeitgrenze:

@@ -15,6 +15,9 @@
  * Kompatibel mit PHP 7.4 und PHP 8.x (LoxBerry 3.x/4.x).
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1,
+    'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 
 /* Bibliothek einbinden. Sie liegt unter webfrontend/html/, weil der
@@ -251,8 +254,8 @@ if ($vw_post && !vw_formtoken_ok($vw_cfg)) {
  * der Reiterleiste und in den Flaechen-ids. Wer einen Reiter ergaenzt
  * und eine davon vergisst, bekommt keinen Fehler, sondern eine Seite, die
  * nach jedem Absenden auf Einstellungen zurueckspringt. */
-$vw_reiter_ids = array('settings', 'mqtt', 'loxone', 'verlauf', 'test', 'log');
-$vw_muster = '/^tab-(' . implode('|', $vw_reiter_ids) . ')$/';
+$vw_reiter_ids = array('settings', 'schaubild', 'mqtt', 'loxone', 'verlauf', 'test', 'log');
+$vw_muster = '/^tab-(' . implode('|', $vw_reiter_ids) . ')\z/';
 $vw_tab = 'tab-settings';
 if (isset($_POST['activetab']) && is_string($_POST['activetab'])
     && preg_match($vw_muster, (string) $_POST['activetab'])) {
@@ -284,7 +287,7 @@ if ($vw_post && isset($_POST['vorlage_befehle'])) {
     $vw_tab = 'tab-mqtt';
 }
 if ($vw_post && isset($_POST['vorlage'])) {
-    $vw_nr = isset($_POST['vorlage_nr']) && preg_match('/^[0-9]{1,2}$/', (string) $_POST['vorlage_nr'])
+    $vw_nr = isset($_POST['vorlage_nr']) && preg_match('/^[0-9]{1,2}\z/', (string) $_POST['vorlage_nr'])
            ? (int) $_POST['vorlage_nr'] : 1;
     $vw_art = (string) $_POST['vorlage'];
     if ($vw_art === 'befehle') {
@@ -974,6 +977,15 @@ if ($vw_post && isset($_POST['selbsttest'])) {
     $vw_tab = 'tab-test';
 }
 
+$vw_sb = require __DIR__ . '/schaubild_linie.php';
+$vw_sb_felder = vw_formfeld() . '<input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
+if (!$vw_ist_post) { schaubild_abruf($vw_sb, $vw_sb_felder); }
+if ($vw_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($vw_sb_ok, $vw_sb_satz) = schaubild_absenden($vw_sb, $_POST);
+    if ($vw_sb_ok) { $vw_meldungen[] = vw_e($vw_sb_satz); } else { $vw_fehler[] = vw_e($vw_sb_satz); }
+    $vw_tab = 'tab-schaubild';
+}
+
 /* ==================================================================
  * PRG: JEDER POST ENDET MIT EINER UMLEITUNG (O1, Durchgang 02.10.2026)
  * ==================================================================
@@ -1087,7 +1099,14 @@ if ($vw_rahmen) {
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; white-space: pre-wrap; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
-.sm-knopfreihe form { margin: 0; display: flex; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn {
     flex: 0 0 auto; min-width: 250px; text-align: center; display: inline-flex;
     align-items: center; justify-content: center; line-height: 1.25;
@@ -1305,13 +1324,14 @@ if ($vw_tvm) { ?>
      gegeneinander. Die Beschriftungstabelle bleibt die Quelle der Texte. -->
 <?php
 $vw_beschriftung = array(
-    'settings' => 'REITER.EINSTELLUNGEN', 'mqtt'    => '', 'loxone' => 'REITER.LOXONE',
+    'settings' => 'REITER.EINSTELLUNGEN', 'schaubild' => 'SCHAUBILD.REITER', 'mqtt'    => '', 'loxone' => 'REITER.LOXONE',
     'verlauf'  => 'REITER.VERLAUF',       'test'    => 'REITER.TEST',
     'log'      => 'REITER.LOG',
 );
 ?>
 <div class="sm-tabs">
 	<a class="sm-tab<?= $vw_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings" href="index.php?form=settings"><?= vw_e(vw_t('REITER.EINSTELLUNGEN')) ?></a>
+	<a class="sm-tab<?= $vw_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild" href="index.php?form=schaubild"><?= vw_e(vw_t('SCHAUBILD.REITER')) ?></a>
 	<a class="sm-tab<?= $vw_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt" href="index.php?form=mqtt"><?= 'MQTT' ?></a>
 	<a class="sm-tab<?= $vw_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone" href="index.php?form=loxone"><?= vw_e(vw_t('REITER.LOXONE')) ?></a>
 	<a class="sm-tab<?= $vw_tab === 'tab-verlauf' ? ' sm-active' : '' ?>" data-ziel="tab-verlauf" href="index.php?form=verlauf"><?= vw_e(vw_t('REITER.VERLAUF')) ?></a>
@@ -1829,6 +1849,12 @@ if ($vw_x3) { ?>
     <button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="vw_zurueck" value="1"><?= vw_t('EINST.K_ZURUECK') ?></button>
   </form>
 </div>
+</div>
+
+<!-- ================= Reiter: Schaubild ================= -->
+<div class="sm-seite<?= $vw_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?= vw_e(vw_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($vw_sb, $vw_sb_felder) ?>
 </div>
 
 <!-- ================= Reiter: MQTT ================= -->
@@ -2506,7 +2532,7 @@ function vw_bausteinseiten()
     /* Der gewaehlte Tag. Aus $_GET, weil die Reiterleiste ohnehin ueber die
      * Adresse arbeitet - und weil ein Blaettern kein Absenden ist. */
     $vw_tagwahl = isset($_GET['tag']) && is_string($_GET['tag'])
-                  && preg_match('/^[0-9]{8}$/', $_GET['tag']) ? (string) $_GET['tag'] : date('Ymd');
+                  && preg_match('/^[0-9]{8}\z/', $_GET['tag']) ? (string) $_GET['tag'] : date('Ymd');
     foreach ($vw_fahrzeuge as $vw_nr => $vw_fz) {
         $vw_tage = vw_verlauf_tage((int) $vw_nr, 14);
         $vw_punkte = vw_verlauf_lesen((int) $vw_nr, $vw_tagwahl);
@@ -2777,6 +2803,7 @@ foreach (array('befehle_start.log', 'cron.err') as $vw_ld) {
 	zeige(<?= json_encode($vw_tab) ?>);
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($vw_rahmen) {
     LBWeb::lbfooter();
