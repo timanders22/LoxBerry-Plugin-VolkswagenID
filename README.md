@@ -20,6 +20,10 @@ Plug-in-Hybrid führt das Plugin beide.
 > gegen Attrappen, sondern gegen **echte Objekte der Bibliothek**. Deshalb
 > 0.9.x und nicht 1.0.0, und deshalb sind schreibende Befehle ab Werk gesperrt.
 
+## Neu in 0.9.61
+
+- **LoxBerry-Healthcheck:** Gelingt die Anmeldung, das Konto führt aber kein Fahrzeug, und war noch nie eines bekannt, meldet das Plugin eine Warnung mit genau diesem Grund. Bisher stand dort „kein gelungener Abruf“, und frühestens nach einer Stunde wurde daraus ein Fehler samt LoxBerry-Benachrichtigung. In diesem Fall verlangt der Healthcheck auch keine Haken im MQTT-Gateway V2. War schon ein Fahrzeug bekannt, bleibt es beim Fehler, und die Meldung nennt den Grund.
+
 ## Neu in 0.9.60
 
 - **Berichtigt – verspätete Befehle:** Ein Befehl, der älter als fünf Minuten ist, wird nicht mehr ausgeführt, sondern mit Begründung abgelehnt. Bisher konnte ein Befehl liegen bleiben, solange die Anmeldung bei Volkswagen ruhte, und wurde danach noch ausgeführt – auch Stunden später.

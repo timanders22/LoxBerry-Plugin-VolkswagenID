@@ -4988,7 +4988,7 @@ def frueh_abbrechen(cfg: dict, grund: str, fehler: str) -> None:
     except Exception as err:  # noqa: BLE001 - die Meldung darf den Abbruch nicht verdecken
         _LOG.warning("Das Abbild liess sich nicht schreiben: %s", fehlertext(err))
     zustand_schreiben(ok=0, grund=grund, fehler=fehler, zaehler=zaehler,
-                      fehler_folge=folge)
+                      fehler_folge=folge, **({"konto_leer_ts": 0} if grund == "ANMELDUNG" else {}))
 
 
 def dienst(einmal: bool = False) -> int:
@@ -5221,6 +5221,8 @@ def dienst(einmal: bool = False) -> int:
             praefix_haus_melden(str(cfg.get("mqtt_topic") or "volkswagen").strip("/") or "volkswagen")   # 0.9.54
             zustand_schreiben(haus_bereiche=list(_haus_bereiche().HB_BEREICHE),   # 0.9.54
                               ok=ok, fehler=fehler, grund=grund, zyklus=zyklus,
+                              **({"konto_leer_ts": int(time.time())} if grund == "KEIN_FAHRZEUG"
+                                 else {"konto_leer_ts": 0} if anmeldefall else {}),
                               zaehler=zaehler, fehler_folge=fehler_folge,
                               pid=os.getpid(), intervall=takt_wirksam(cfg),
                               horcher=1 if _HORCHER.verbunden else 0,
