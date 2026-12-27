@@ -87,6 +87,8 @@ if (vw_upgrade_laeuft()) {
     exit;
 }
 
+vw_zugang_heilen();
+
 /* ==================================================================
  * DIE REIHENFOLGE IST BAUVORSCHRIFT, NICHT GESCHMACKSSACHE
  * ==================================================================

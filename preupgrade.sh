@@ -9,6 +9,8 @@
 # [upgrade_daten] upgrade_daten.sh (neben diesem Skript) den ganzen Datenordner.
 UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
 [ -f "$(dirname "$0")/upgrade_daten.sh" ] || { echo "<FAIL> Der Baustein upgrade_daten.sh fehlt neben $(basename "$0") - das Paket ist unvollstaendig, nichts angefasst."; exit 2; }
+# [upgrade_daten] Einstellungen und Dienstmerker festhalten; nach einem abgebrochenen Update zuerst dessen Stand herstellen.
+. "$(dirname "$0")/upgrade_daten.sh" && upgrade_daten_anfang "$UPGD_ORDNER" "$UPGD_WURZEL" "$(dirname "$0")"
 
 ARGV3=$3
 ARGV5=$5
@@ -131,6 +133,7 @@ zs_schluss() {   # Fehlschlag gesammelt: Marke weg, Abbruch vor purge_installati
     rm -f "$MARKE" 2>/dev/null
     # Die Python-Umgebung liegt beiseite (weiter unten); die bisherige Fassung braucht sie.
     [ -d "$VENV_ABLAGE" ] && [ ! -e "$VENV_JETZT" ] && mv -f "$VENV_ABLAGE" "$VENV_JETZT" 2>/dev/null
+    [ ! -f "$BASE/data/plugins/$PFOLDER/soll_laufen" ] || rm -f "$MERKER"
     exit 2
 }
 
@@ -179,7 +182,10 @@ MERKER="$BASE/config/plugins/$PFOLDER.lief_vorher"
 # gestartet hat. Bis 0.9.26 wurde er hier geloescht - nach einem Update ohne
 # Netz (Dienst tot, Merker liegen geblieben) startete das naechste Update
 # mit Netz den Dienst deshalb nicht mehr (gemessen, Installerbericht O1b).
-if [ -f "$MERKER" ]; then
+if [ -f "$MERKER" ] && [ -n "${upgd_heil:-}" ] && [ ! -f "$BASE/data/plugins/$PFOLDER/soll_laufen" ]; then
+    rm -f "$MERKER"
+    echo "<INFO> Der Dienst wurde seit dem abgebrochenen Update angehalten - er bleibt aus."
+elif [ -f "$MERKER" ]; then
     echo "<INFO> Ein frueheres Update hat den Dienst nicht wieder gestartet - er wird"
     echo "<INFO> nach diesem Update gestartet."
 fi
@@ -394,16 +400,13 @@ fi
 # den Ordner (bin/plugins/<ordner>.venv); postinstall.sh legt sie an denselben
 # Pfad zurueck und holt nur dann etwas aus dem Netz, wenn die festgenagelten
 # Fassungen nicht passen. Bis 0.9.26 war ein Update ohne Internet das Ende des
-# Dienstes (gemessen, Installerbericht O1). Eine alte Ablage wird vorher
-# entfernt (Entscheidung 1).
+# Dienstes (gemessen, Installerbericht O1). Eine alte Ablage weicht einer
+# vorhandenen Umgebung; nach einem abgebrochenen Update ist sie die einzige und bleibt.
 VENV_JETZT="$BASE/bin/plugins/$PFOLDER/venv"
 VENV_ABLAGE="$BASE/bin/plugins/$PFOLDER.venv"
-if [ -L "$VENV_ABLAGE" ]; then
-    rm -f "$VENV_ABLAGE"
-elif [ -d "$VENV_ABLAGE" ]; then
-    rm -rf "${VENV_ABLAGE:?}"
-fi
+[ ! -L "$VENV_ABLAGE" ] || rm -f "$VENV_ABLAGE"
 if [ -d "$VENV_JETZT" ] && [ ! -L "$VENV_JETZT" ]; then
+    rm -rf "${VENV_ABLAGE:?}"
     if mv -f "$VENV_JETZT" "$VENV_ABLAGE"; then
         echo "<OK> Virtuelle Umgebung beiseitegelegt: $VENV_ABLAGE"
     else
@@ -412,8 +415,16 @@ if [ -d "$VENV_JETZT" ] && [ ! -L "$VENV_JETZT" ]; then
 fi
 
 CFGDIR="$BASE/config/plugins/$PFOLDER"
+vw_ohne_inhalt() {   # 0: fehlt, leer, {} oder [], kein lesbares JSON
+    command -v php >/dev/null 2>&1 || return 1
+    php -r '$d = json_decode((string) @file_get_contents($argv[1]), true); exit(is_array($d) && $d ? 1 : 0);' -- "$1" >/dev/null 2>&1
+}
 for f in vw.json zugang.json; do
     if [ -f "$CFGDIR/$f" ]; then
+        if vw_ohne_inhalt "$CFGDIR/$f" && ! vw_ohne_inhalt "$BASE/config/plugins/$PFOLDER.backup.$f"; then
+            echo "<WARNING> $f ist leer oder beschaedigt - die Zweitschrift bleibt und kommt nach dem Update zurueck."
+            continue
+        fi
         zs_sichere "$CFGDIR/$f" "$BASE/config/plugins/$PFOLDER.backup.$f"
     fi
 done
@@ -432,6 +443,7 @@ UPGD_OHNE="befehle antworten"
 # mit Rueckgabe 2 ab und die bisherige Fassung bleibt. Ihre Python-Umgebung liegt dann noch beiseite; wie im
 # eigenen Fehlerweg zs_schluss kommt sie zurueck, und der Minutenwaechter startet den Dienst (soll_laufen liegt).
 upgd_bei_fehler() {
+    [ ! -f "$BASE/data/plugins/$PFOLDER/soll_laufen" ] || rm -f "$MERKER"
     [ -d "$VENV_ABLAGE" ] && [ ! -L "$VENV_ABLAGE" ] && [ ! -e "$VENV_JETZT" ] || return 0
     if mv -f "$VENV_ABLAGE" "$VENV_JETZT" 2>/dev/null; then
         echo "<INFO> Die beiseitegelegte Python-Umgebung ist wieder an ihrem Platz."

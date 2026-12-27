@@ -198,6 +198,11 @@ UEBERNOMMEN=0
     fi
 done
 chmod 600 "$PCONFIG/zugang.json"
+# Eine Zweitschrift aus lauter leeren Werten hielte der Healthcheck fuer verlorene Zugangsdaten.
+ZWZ="$BASE/config/plugins/$PFOLDER.backup.zugang.json"
+if [ -f "$ZWZ" ] && tr -d ' \t\r\n' < "$ZWZ" | grep -Eq '^\{("[a-z_]+":"",?)+\}$'; then
+    rm -f "$ZWZ"
+fi
 
 # ---------- Rettung aus preupgrade.sh zurueckholen (I3, Durchgang 02.10.2026) ----------
 #
@@ -575,7 +580,9 @@ fi
 # Neuinstallation heisst nie "Aktualisierung abgeschlossen".
 if [ "$EINGERICHTET" -eq 1 ] && [ "$UPG_MARKE" = 1 ]; then
     echo "<OK> Aktualisierung abgeschlossen, Einstellungen uebernommen (Zugangsdaten vorhanden)."
-    if [ "$DIENST_LIEF" -eq 0 ]; then
+    if [ "$DIENST_LIEF" -eq 0 ] && [ -f "$PDATA/soll_laufen" ]; then
+        echo "<INFO> Der Dienst ist eingeschaltet, lief vor dem Update aber nicht - der Waechter startet ihn binnen einer Minute."
+    elif [ "$DIENST_LIEF" -eq 0 ]; then
         echo "<INFO> Der Dienst lief vor dem Upgrade nicht und wurde nicht gestartet"
         echo "<INFO> (Reiter Einstellungen, Knopf 'Dienst starten')."
     fi

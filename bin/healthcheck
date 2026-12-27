@@ -1,83 +1,39 @@
 #!/usr/bin/env php
 <?php
-/**
- * Volkswagen ID - Anschluss an den LoxBerry-Healthcheck (seit 0.9.33, Gruppe 41, Nachtrag 29.10.2026)
- *
- * sbin/healthcheck.pl ruft eine ausfuehrbare Datei bin/healthcheck des Plugins auf - einmal mit "title", einmal
- * mit "check" (Regeln/03 :73; direkt, die Shebang-Zeile entscheidet - Regeln/02 :691). Antworten sind JSON:
- *   title -> {"desc":"Volkswagen ID"}
- *   check -> {"desc", "status", "result", "url", "logfile"}; Status 0 unbekannt, 3 Fehler, 4 Warnung,
- *            5 in Ordnung, 6 Hinweis. healthcheck.pl stellt das Ergebnis zusaetzlich retained nach MQTT
- *            (<rechnername>/healthcheck/Volkswagen ID).
- * Form von Renault NG 2.1.20: das Urteil steht in vw_gesund_urteil() der Bibliothek, die Fakten sammelt
- * vw_gesund_fakten() - NUR LESEND: kein Netz, kein Broker, keine Anmeldung beim Hersteller, kein Protokoll,
- * keine Datei. Geurteilt wird ueber das ALTER, nie ueber einen einzelnen Abruf (Regeln/04 :809):
- *   - Zugangsdaten leer -> 6 "nicht eingerichtet" (eine Neuinstallation ist kein Fehler);
- *   - Dienst bewusst angehalten (kein Sollmerker, kein Prozess) -> 6;
- *   - Dienst soll laufen, es laeuft keiner -> 3 ("laeuft" = ein Prozess, dessen /proc/<pid>/cmdline das Skript
- *     des Plugins ist; die PID-Datei allein genuegt nicht);
- *   - Lebenszeichen aelter als max(10 min, 3 x Takt) -> 3;
- *   - letzter gelungener Abruf aelter als max(15 min, 3 x Takt) -> 4, als max(1 h, 6 x Takt) -> 3; nach einem
- *     Neustart zaehlt die Zeit seit dem Start;
- *   - Konto antwortet ohne Fahrzeug, und nie war eines bekannt -> 4 ohne Haken-Zeile, auch noch max(3 h, 6 x Takt) danach;
- *   - MQTT an, aber kein Gateway mit UDP-Eingang oder kein Autostart -> 4; der Dienst meldet keine Verbindung
- *     zum Broker (Haus-Themen) -> 4; Gateway V2: Haken fehlen -> 4; Befehle ueber MQTT an, Bruecke steht -> 4.
- * Der Text nennt keine Zugangsdaten, VIN, Kennzeichen oder Fahrzeugnamen.
- * Bis 0.9.32 stand hier ein eigener Rahmen (Sollmerker, Lebenszeichen aus zustand.json, Fehlerfolge): er
- * fragte weder die Zugangsdaten noch den Prozess (nur das Alter von zustand.json), weder MQTT noch die
- * Bruecke, und gab den Fehlertext des Herstellers ungefiltert weiter. Titel "Volkswagen ID" bleibt
- * (MQTT-Thema des Healthchecks unveraendert).
- * Aufruf wie LoxBerry: direkt, als loxberry, Eingabe aus /dev/null. Der Installer setzt bin/ 755.
- * Kompatibel mit PHP 7.4 und PHP 8.x.
- */
-
+/* Einstieg fuer den LoxBerry-Healthcheck, in allen Linien byte-gleich (Stamm: Werkzeuge/gemeinsam/healthcheck).
+ * Linieneigen ist nur gesund_linie.php daneben; alles Weitere steht in gesund.php. */
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 ini_set('display_errors', '0');
+ini_set('log_errors', '0');
+ob_start();
 
-function vw_hc_antwort(array $a)
-{
-    $j = json_encode($a, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-    echo ($j !== false ? $j : '{"desc":"Volkswagen ID","status":0,"result":"unlesbar"}') . "\n";
-    exit(0);
-}
-
-$vw_hc_was = isset($argv[1]) ? strtolower((string) $argv[1]) : 'check';
-if ($vw_hc_was === 'title') {
-    vw_hc_antwort(array('desc' => 'Volkswagen ID'));
-}
-
-/* Die Bibliothek: liegt diese Datei unter .../bin/plugins/<ordner>, ist sie installiert, sonst im Archiv. */
-if (basename(dirname(__DIR__)) === 'plugins') {
-    $vw_hc_lib = dirname(dirname(dirname(__DIR__))) . '/webfrontend/html/plugins/' . basename(__DIR__) . '/vw_lib.php';
-} else {
-    $vw_hc_lib = dirname(__DIR__) . '/webfrontend/html/vw_lib.php';
-}
-if (!is_file($vw_hc_lib)) {
-    vw_hc_antwort(array('desc' => 'Volkswagen ID', 'status' => 3,
-        'result' => 'vw_lib.php nicht gefunden - das Plugin ist unvollstaendig installiert.'));
-}
-require_once $vw_hc_lib;
-
-$vw_hc_p = vw_paths();
-if ($vw_hc_p['home'] === '') {
-    /* Ohne LoxBerry-Wurzel wird nichts gelesen und nichts behauptet: 0 = unbekannt. */
-    vw_hc_antwort(array('desc' => 'Volkswagen ID', 'status' => 0,
-        'result' => 'Kein LoxBerry-Wurzelverzeichnis gefunden (ausgepacktes Archiv oder Pruefordner) - nichts geprueft.'));
-}
-// Die Sprache des LoxBerry, wenn der Aufrufer keine setzt (nur gelesen) - fuer die Zeile "Gateway V2".
-if (!getenv('LBLANG')) {
-    $vw_hc_gen = json_decode((string) @file_get_contents($vw_hc_p['home'] . '/config/system/general.json'), true);
-    if (isset($vw_hc_gen['Base']['Lang']) && is_string($vw_hc_gen['Base']['Lang'])) {
-        putenv('LBLANG=' . $vw_hc_gen['Base']['Lang']);
+$gesund_plugin = basename(__DIR__);
+$gesund_wurzel = basename(dirname(__DIR__)) === 'plugins' ? dirname(dirname(dirname(__DIR__))) : '';
+$gesund_modul = '';
+foreach ($gesund_wurzel !== ''
+        ? array($gesund_wurzel . '/webfrontend/html/plugins/' . $gesund_plugin,
+                $gesund_wurzel . '/webfrontend/htmlauth/plugins/' . $gesund_plugin, __DIR__)
+        : array(dirname(__DIR__) . '/webfrontend/html', dirname(__DIR__) . '/webfrontend/htmlauth', __DIR__) as $gesund_ort) {
+    if (is_file($gesund_ort . '/gesund.php')) {
+        $gesund_modul = $gesund_ort . '/gesund.php';
+        break;
     }
 }
+if ($gesund_modul === '') {
+    $gesund_marke = $gesund_wurzel . '/data/plugins/' . $gesund_plugin . '.upgrade_laeuft';
+    $gesund_seit = $gesund_wurzel !== '' && is_file($gesund_marke) ? trim((string) file_get_contents($gesund_marke)) : '';
+    $gesund_seit = preg_match('/^[0-9]{1,12}\z/', $gesund_seit) ? time() - (int) $gesund_seit : -1;
+    $gesund_update = $gesund_seit >= 0 && $gesund_seit < 3600;
+    ob_end_clean();
+    echo json_encode(array('desc' => $gesund_plugin, 'status' => $gesund_update ? 6 : 3, 'result' => $gesund_update
+        ? 'Das Plugin wird gerade aktualisiert. / The plugin is being updated.'
+        : $gesund_plugin . ': Das Plugin ist unvollständig installiert (gesund.php fehlt). / The plugin is not completely installed.'), JSON_UNESCAPED_UNICODE) . "\n";
+    exit(0);
+}
+require_once $gesund_modul;
 
-list($vw_hc_status, $vw_hc_text) = vw_gesund_urteil(vw_gesund_fakten(vw_config(false)));
-
-vw_hc_antwort(array(
-    'desc' => 'Volkswagen ID',
-    'status' => (int) $vw_hc_status,
-    'result' => (string) $vw_hc_text,
-    'url' => '/admin/plugins/' . $vw_hc_p['plugin'] . '/index.php',
-    'logfile' => $vw_hc_p['logdir'] . '/vw.log',
-));
+$gesund = gesund_beginn(__DIR__, isset($argv[1]) ? (string) $argv[1] : 'check');
+foreach ($gesund['laden'] as $gesund_datei) {
+    require_once $gesund_datei;
+}
+gesund_ende($gesund);

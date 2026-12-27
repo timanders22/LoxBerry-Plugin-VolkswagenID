@@ -854,6 +854,11 @@ def takt_wirksam(cfg: dict) -> int:
 # darauf beantwortet also NICHT die Frage, ob Nachrichten ankommen koennen.
 # Massgeblich ist Gatewayautostart.
 # ---------------------------------------------------------------------------
+def vw_autostart(w):
+    return w is None or str(w).strip().lower() in ("", "1", "true", "yes", "on", "enabled", "enable", "check",
+                                                   "checked", "select", "selected")
+
+
 def mqtt_zustand() -> dict:
     gen = json_lesen(LBHOME / "config" / "system" / "general.json")
     m = gen.get("Mqtt") or gen.get("mqtt") or {}
@@ -865,7 +870,7 @@ def mqtt_zustand() -> dict:
         udp = 0
     return {
         "gefunden": bool(m),
-        "autostart": 1 if str(autostart) in ("1", "true", "True") else 0,
+        "autostart": 1 if m and vw_autostart(autostart) else 0,
         "udpport": udp,
         "broker": str(m.get("Brokerhost", m.get("brokerhost", ""))),
         "brokerport": str(m.get("Brokerport", m.get("brokerport", ""))),
@@ -5030,6 +5035,8 @@ def dienst(einmal: bool = False) -> int:
             __import__("carconnectivity_connectors.vw_eu_data_act.connector")
         except Exception as err:  # noqa: BLE001
             try:
+                if (PDATA / "soll_laufen").exists():
+                    (PDATA / "start_gescheitert").write_text("%d\n" % time.time(), encoding="ascii")
                 (PDATA / "soll_laufen").unlink()
             except OSError:
                 pass

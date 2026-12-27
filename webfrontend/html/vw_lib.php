@@ -36,6 +36,7 @@ require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.54, Regeln/07)
 require_once __DIR__ . '/uhrabgleich.php';   // gemeinsames Uhrmodul (Frage 95), Abschrift von Werkzeuge/gemeinsam/uhrabgleich.php
+require_once __DIR__ . '/gesund.php';
 
 
 /* Den LoxBerry-Wurzelordner ohne festen Systempfad bestimmen.
@@ -687,7 +688,7 @@ function vw_config_lesen($erzeugen = true)
     $lage = 'ok';
     $cfg = null;
 
-    if ($roh === '' || $roh === '{}') {
+    if (in_array($roh, array('', '{}', '[]'), true)) {
         $lage = 'leer';
     } else {
         $d = json_decode($roh, true);
@@ -829,7 +830,7 @@ function vw_config_lesen($erzeugen = true)
         }
     }
 
-    vw_tts_melden($vw_tts_lage);     // Frage 77: einmal je Aenderung ins Protokoll
+    if ($erzeugen) { vw_tts_melden($vw_tts_lage); }     // Frage 77: einmal je Aenderung ins Protokoll
     $GLOBALS['vw_cfg_speicher'][$schluessel] =
         array('cfg' => $fertig, 'lage' => $lage,
               'abgewiesen' => $abgewiesen, 'gruende' => $gruende, 'fremd' => $fremd, 'tts_lage' => $vw_tts_lage,
@@ -1020,7 +1021,72 @@ function vw_zugang_speichern($email, $passwort, $spin, $portal_email = null, $po
         || (string) $neu['email'] !== $alt_email || (string) $pe !== $alt_pe) {
         vw_anmeldebremse_loeschen();
     }
+    vw_zugang_zweitschrift($neu);
     return true;
+}
+
+/** Eine Datei Byte fuer Byte und unteilbar kopieren; die Rechte stehen vor dem Inhalt. */
+function vw_kopie_geschuetzt($von, $nach, $rechte = 0600)
+{
+    $inhalt = @file_get_contents($von);
+    if ($inhalt === false) {
+        return false;
+    }
+    $tmp = $nach . '.tmp.' . getmypid();
+    $fh = @fopen($tmp, 'c');
+    if ($fh === false) {
+        return false;
+    }
+    @chmod($tmp, $rechte);
+    $ok = ftruncate($fh, 0) && (@fwrite($fh, $inhalt) === strlen($inhalt));
+    fflush($fh);
+    fclose($fh);
+    if (!$ok || !@rename($tmp, $nach)) {
+        @unlink($tmp);
+        return false;
+    }
+    return true;
+}
+
+/** Die Zweitschrift der Zugangsdaten nachziehen, aber nie mit einem Stand, dem ein dort stehendes Geheimnis fehlt. */
+function vw_zugang_zweitschrift(array $neu)
+{
+    $p = vw_paths();
+    $alt = vw_json_lesen($p['zugang_sicherung']);
+    $hat = function ($d, $k) { return isset($d[$k]) && is_scalar($d[$k]) && trim((string) $d[$k]) !== ''; };
+    $etwas = false;
+    foreach (array('passwort', 'spin', 'portal_passwort') as $k) {
+        if ($hat($alt, $k) && !$hat($neu, $k)) {
+            vw_log_zeile('Die Zweitschrift der Zugangsdaten bleibt auf dem vorigen Stand, weil im neuen ' . $k . ' fehlt.');
+            return;
+        }
+        $etwas = $etwas || $hat($neu, $k);
+    }
+    if ($etwas) {
+        vw_kopie_geschuetzt($p['zugang'], $p['zugang_sicherung']);
+    }
+}
+
+/** Fehlende, leere oder beschaedigte zugang.json aus der Zweitschrift zurueckholen. Nur aus der Oberflaeche rufen. */
+function vw_zugang_heilen()
+{
+    $p = vw_paths();
+    clearstatcache(true, $p['zugang']);
+    $lage = gesund_konfig_lage($p['zugang']);
+    if (($lage !== 0 && $lage !== 2) || gesund_konfig_lage($p['zugang_sicherung']) !== 1 || vw_upgrade_laeuft()) {
+        return false;
+    }
+    if (!is_dir($p['configdir'])) {
+        @mkdir($p['configdir'], 0775, true);
+    }
+    if ($lage === 2 && !is_file($p['zugang'] . '.kaputt')) {
+        vw_kopie_geschuetzt($p['zugang'], $p['zugang'] . '.kaputt');
+    }
+    $ok = vw_kopie_geschuetzt($p['zugang_sicherung'], $p['zugang']);
+    vw_log_zeile($ok
+        ? 'Die Zugangsdaten fehlten oder waren unlesbar und wurden aus der Zweitschrift wiederhergestellt.'
+        : 'Die Zugangsdaten fehlen oder sind unlesbar und liessen sich aus der Zweitschrift nicht wiederherstellen.');
+    return $ok;
 }
 
 /** 0.9.50: Pfad der Datei, in der der Dienst seine Anmeldebremse fuehrt (0600). */
@@ -1096,7 +1162,7 @@ function vw_zugang_loeschen()
 {
     $p = vw_paths();
     $ok = true;
-    $dateien = array($p['zugang'], $p['zugang_sicherung'],
+    $dateien = array($p['zugang'], $p['zugang_sicherung'], $p['zugang'] . '.kaputt',
                      $p['datadir'] . '/token.json');
     vw_anmeldebremse_loeschen();   // 0.9.50: ohne Zugangsdaten keine Bremse
     foreach ($dateien as $f) {
@@ -1514,9 +1580,11 @@ function vw_dienst_pid()
     return 0;
 }
 
+/** Soll der Dienst laufen? Ja auch nach einem gescheiterten Start (Merker aus bin/dienst.sh). */
 function vw_dienst_soll()
 {
-    return is_file(vw_paths()['datadir'] . '/soll_laufen') ? 1 : 0;
+    $d = vw_paths()['datadir'];
+    return is_file($d . '/soll_laufen') || is_file($d . '/start_gescheitert') ? 1 : 0;
 }
 
 /** $befehl ist 'start', 'stop' oder 'restart'. Rueckgabe: array(ok, Ausgabe) */
@@ -1872,7 +1940,7 @@ function vw_mqtt_zustand()
     $auto = $hol('Gatewayautostart', 'gatewayautostart');
     return array(
         'gefunden'   => 1,
-        'autostart'  => in_array((string) $auto, array('1', 'true'), true) ? 1 : 0,
+        'autostart'  => gesund_autostart($auto) ? 1 : 0,
         /* Die FASSUNG des MQTT-Gateways, ab Werk 1. Sie entscheidet, was der
          * Anwender eintragen muss: unter V1 jedes Thema von Hand, ab V2
          * erscheint die Themengruppe von selbst in den Subscriptions.
@@ -3744,62 +3812,16 @@ function vw_v2_haken($cfg = null)
     return $aus;
 }
 
-/** Die angehakten Datenpunkte aus subscriptions.json (Rein): Id => noncached. null = unlesbar. Abschrift mg_v2_abos(). */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 function vw_v2_abos($daten)
 {
-    if (!is_array($daten)) {
-        return null;
-    }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) {
-            $liste = $daten[$s];
-            break;
-        }
-    }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) {
-            continue;
-        }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) {
-                $id = $e[$k];
-                break;
-            }
-        }
-        if ($id === '') {
-            continue;
-        }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-            }
-        }
-        $abo[$id] = $nc;
-    }
-    return $abo;
+    return gesund_abos($daten);
 }
 
-/** Soll gegen Ist (Rein): array(1|0, fehlt[], noncached_falsch[], da, soll). Abschrift mg_v2_haken_abgleich(). */
+/** Soll gegen Ist (gesund.php): array(1|0, fehlt, noncached_fehlt, noncached_zu_viel, angehakt, soll). */
 function vw_v2_haken_abgleich(array $soll, array $abo)
 {
-    $fehlt = array();
-    $nc = array();
-    $da = 0;
-    foreach ($soll as $e) {
-        if (!array_key_exists($e['thema'], $abo)) {
-            $fehlt[] = $e['name'];
-            continue;
-        }
-        $da++;
-        if ((bool) $abo[$e['thema']] !== (bool) $e['noncached']) {
-            $nc[] = $e['name'] . ($e['noncached'] ? ' (Noncached fehlt)' : ' (Noncached zu viel)');
-        }
-    }
-    return array(($fehlt || $nc) ? 0 : 1, $fehlt, $nc, $da, count($soll));
+    return gesund_haken_abgleich($soll, $abo);
 }
 
 /**
@@ -3842,14 +3864,17 @@ function vw_v2_haken_lage($cfg = null, $soll = null, $abo = false, $fassung = nu
     if ($abo === null) {
         return array(2, vw_t('PRUEF.V2_UNKLAR'));
     }
-    list($ok, $fehlt, $nc, $da, $zahl) = vw_v2_haken_abgleich($soll, $abo);
+    list($ok, $fehlt, $nc_fehlt, $nc_zuviel, $da, $zahl) = vw_v2_haken_abgleich($soll, $abo);
     $txt = sprintf(vw_t('PRUEF.V2_ZAHL'), $da, $zahl);
     if ($fehlt) {
         $txt .= ' ' . sprintf(vw_t('PRUEF.V2_FEHLT'), implode(', ', array_slice($fehlt, 0, 12))
             . (count($fehlt) > 12 ? ' ...' : ''));
     }
-    if ($nc) {
-        $txt .= ' ' . sprintf(vw_t('PRUEF.V2_NC'), implode(', ', $nc));
+    if ($nc_fehlt) {
+        $txt .= ' ' . gesund_t('HAKEN_NC', gesund_aufzaehlung($nc_fehlt));
+    }
+    if ($nc_zuviel) {
+        $txt .= ' ' . gesund_t('HAKEN_NC_ZUVIEL', gesund_aufzaehlung($nc_zuviel));
     }
     return array($ok, $txt);
 }
@@ -4337,163 +4362,80 @@ function vw_signal_test($cfg = null)
 }
 
 
-/* ---------------- Healthcheck (Nachtrag 29.10.2026, bin/healthcheck) ---------------- */
+/* ---------------- Healthcheck (bin/healthcheck, gesund.php) ---------------- */
 
-/**
- * Das Urteil des LoxBerry-Healthchecks (bin/healthcheck), rein - Form von Renault NG 2.1.20
- * (rn_gesund_urteil/rn_gesund_fakten). Regeln/03 :73 (Skala 3 Fehler, 4 Warnung, 5 in Ordnung, 6 Hinweis),
- * Regeln/04 :809 (nie auf einen einzelnen Abruf: geurteilt wird ueber das ALTER von Lebenszeichen und letztem
- * gelungenem Abruf), Regeln/04 :826 (ein Text nennt nur Zustaende, die in derselben Verzweigung gemessen sind).
- * $f: eingerichtet (bool), soll (bool, Sollmerker), pid (int; 0 = kein Prozess des Plugins - gefunden ueber
- * /proc/<pid>/cmdline, die PID-Datei allein genuegt nicht), start_alter_s (int, -1 = unbekannt),
- * leben_alter_s (int, -1 = keins), takt_s (int), erfolg_alter_s (int, -1 = noch nie), fehler_folge (int),
- * fahrzeuge (int), mqtt_ein (bool), gateway (array gefunden/autostart/udpport), broker_fehler (bool|null,
- * null = keine Aussage), v2 (array(lage, Text)), bruecke_soll (bool), bruecke_laeuft (bool|null).
- * Rueckgabe array(status, Text); der Text traegt keine Zugangsdaten, VIN, Kennzeichen oder Fahrzeugnamen.
- */
-function vw_gesund_urteil(array $f)
+/** Die Fakten fuer den Healthcheck (gesund.php); schreibt nichts, kein Netz. */
+function vw_gesund_lage()
 {
-    $f += array('eingerichtet' => false, 'soll' => false, 'pid' => 0, 'start_alter_s' => -1, 'leben_alter_s' => -1,
-                'takt_s' => 300, 'erfolg_alter_s' => -1, 'fehler_folge' => 0, 'fahrzeuge' => 0, 'mqtt_ein' => false,
-                'gateway' => array(), 'broker_fehler' => null, 'v2' => array(null, ''), 'bruecke_soll' => false,
-                'konto_leer' => false, 'bekannt' => false, 'leer_alter_s' => -1,
-                'bruecke_laeuft' => null);
-    if (!$f['eingerichtet']) {
-        return array(6, 'nicht eingerichtet - Zugangsdaten im Reiter Einstellungen eintragen');
-    }
-    $pid = (int) $f['pid'];
-    if (!$f['soll'] && $pid <= 0) {
-        return array(6, 'Abrufdienst angehalten (so eingestellt, kein Fehler) - Start im Reiter Einstellungen');
-    }
-    $befunde = array();
-    $status = 5;
-    $setze = function ($s, $t) use (&$status, &$befunde) {
-        if ($s < $status) {
-            $status = $s;
-        }
-        $befunde[] = $t;
-    };
-    $takt = max(60, (int) $f['takt_s']);
-    if ($pid <= 0) {
-        $setze(3, 'Abrufdienst soll laufen, es laeuft aber keiner');
-    } else {
-        $a = (int) $f['leben_alter_s'];
-        $g = max(600, 3 * $takt);
-        if ($a < 0) {
-            $setze(4, 'Abrufdienst laeuft, hat aber noch kein Lebenszeichen geschrieben');
-        } elseif ($a > $g) {
-            $setze(3, sprintf('Abrufdienst laeuft, meldet sich aber seit %d min nicht mehr (erwartet hoechstens %d min)',
-                (int) round($a / 60), (int) round($g / 60)));
-        }
-    }
-    /* Nach einem Neustart (auch cron.reboot) zaehlt die Zeit SEIT DEM START: ein Erfolg von vor dem Herunterfahren
-     * ist kein Befund ueber den laufenden Dienst. */
-    $e = (int) $f['erfolg_alter_s'];
-    $s0 = (int) $f['start_alter_s'];
-    $seit_start = $pid > 0 && $s0 >= 0 && ($e < 0 || $e > $s0);
-    $e_eff = $seit_start ? $s0 : $e;
-    $folge = (int) $f['fehler_folge'] > 0 ? sprintf(' (%d Fehlversuche in Folge)', (int) $f['fehler_folge']) : '';
-    $satz = $seit_start ? 'seit dem Start vor %d min kein gelungener Abruf' : 'letzter gelungener Abruf vor %d min';
-    $nie = $pid > 0 && (int) $f['fahrzeuge'] === 0 && !$f['bekannt'];
-    $leer = $nie && $f['konto_leer'];
-    $eben = $nie && !$leer && $f['leer_alter_s'] >= 0 && $f['leer_alter_s'] <= max(10800, 6 * $takt);
-    if ($f['konto_leer'] && $f['bekannt']) {
-        $folge .= ' - das Konto fuehrt kein Fahrzeug mehr';
-    }
-    if ($leer) {
-        $setze(4, 'Anmeldung in Ordnung, aber das Konto fuehrt kein Fahrzeug - Fahrzeug in der App des Herstellers '
-            . 'hinzufuegen (Datenquelle Portal: im EU-Data-Act-Portal verbinden) oder den Abrufdienst im Reiter Einstellungen anhalten');
-    } elseif ($eben) {
-        $setze(4, sprintf('bei der letzten Antwort vor %d min kein Fahrzeug im Konto, seither kein gelungener Abruf',
-            (int) round($f['leer_alter_s'] / 60)));
-    } elseif ($e_eff < 0) {
-        $setze(4, 'noch kein gelungener Abruf' . $folge);
-    } elseif ($e_eff > max(3600, 6 * $takt)) {
-        $setze(3, sprintf($satz, (int) round($e_eff / 60)) . $folge);
-    } elseif ($e_eff > max(900, 3 * $takt)) {
-        $setze(4, sprintf($satz, (int) round($e_eff / 60)) . $folge);
-    }
-    if ($f['mqtt_ein']) {
-        $gw = is_array($f['gateway']) ? $f['gateway'] : array();
-        if (empty($gw['gefunden']) || empty($gw['udpport'])) {
-            $setze(4, 'MQTT eingeschaltet, aber kein MQTT-Gateway mit UDP-Eingang eingerichtet - es wird nichts gesendet');
-        } elseif (empty($gw['autostart'])) {
-            $setze(4, 'MQTT eingeschaltet, aber das MQTT-Gateway steht nicht auf Autostart');
-        }
-    }
-    if ($f['broker_fehler'] === true) {
-        $setze(4, 'keine Verbindung zum MQTT-Broker - Haus-Themen (Abfahrt, Anwesenheit, Strompreis) kommen nicht an');
-    }
-    if (!$leer && !$eben && is_array($f['v2']) && isset($f['v2'][0]) && $f['v2'][0] === 0) {
-        $setze(4, 'Gateway V2: ' . (isset($f['v2'][1]) ? (string) $f['v2'][1] : ''));
-    }
-    if ($f['bruecke_soll'] && $f['bruecke_laeuft'] === false) {
-        $setze(4, 'Befehle ueber MQTT eingeschaltet, aber die Befehlsbruecke steht');
-    }
-    if (!$befunde) {
-        if ($seit_start) {
-            return array(5, sprintf('in Ordnung - Abrufdienst laeuft seit %d min, %d Fahrzeug(e), seit dem Start noch '
-                . 'kein gelungener Abruf', (int) round($s0 / 60), (int) $f['fahrzeuge']));
-        }
-        return array(5, sprintf('in Ordnung - Abrufdienst laeuft, %d Fahrzeug(e), letzter gelungener Abruf vor %d min',
-            (int) $f['fahrzeuge'], (int) round($e / 60)));
-    }
-    return array($status, implode('; ', $befunde));
-}
-
-/** Die Fakten des Healthchecks - nur lesend: kein Netz, kein Broker, keine Anmeldung, keine Datei, kein Protokoll. */
-function vw_gesund_fakten(array $cfg)
-{
-    clearstatcache();
     $p = vw_paths();
-    $jetzt = time();
-    $f = array();
-    $f['eingerichtet'] = (bool) vw_zugang_da($cfg);
-    $f['soll'] = (int) vw_dienst_soll() === 1;
-    $f['pid'] = (int) vw_dienst_pid();
-    /* Der Start des laufenden Dienstes: die PID-Datei, wenn sie genau diesen Prozess nennt. */
-    $start = 0;
-    $pf = $p['datadir'] . '/dienst.pid';
-    if ($f['pid'] > 0 && is_file($pf) && (int) trim((string) @file_get_contents($pf)) === $f['pid']) {
-        $start = (int) @filemtime($pf);
+    $d = $p['datadir'];
+    $cfg = vw_config(false);
+    $zg = vw_zugang();
+    $portal = $cfg['quelle'] === 'portal';
+    $soll = vw_dienst_soll() === 1;
+    $laeuft = vw_dienst_pid() > 0;
+    $kaputt = is_file($p['zugang']) && gesund_json($p['zugang']) === null;
+    $zu = (array) gesund_json($d . '/zustand.json');
+    $lox = (array) gesund_json($d . '/loxone.json');
+    $wagen = isset($lox['fahrzeuge']) && is_array($lox['fahrzeuge']) ? $lox['fahrzeuge'] : array();
+    $bekannt = $wagen || gesund_json($d . '.nummern.json');
+    $vor = function ($ts) { return is_numeric($ts) && (int) $ts > 0 ? max(0, time() - (int) $ts) : -1; };
+    $seit = $laeuft ? gesund_dateialter($d . '/dienst.pid') : -1;
+    $zu_alter = $vor($zu['ts'] ?? 0);
+    $frisch = $laeuft && $zu_alter >= 0 && ($seit < 0 || $zu_alter <= $seit);     // vom laufenden Dienst geschrieben
+    $erfolg = $vor($lox['ts'] ?? 0);
+    $bereit = vw_zugang_da($cfg) && ($soll || $laeuft);
+
+    $fehlt = array();
+    if ($zg[$portal ? 'portal_email' : 'email'] === '') { $fehlt[] = vw_t($portal ? 'EINST.L_PORTAL_EMAIL' : 'EINST.L_EMAIL'); }
+    if ($zg[$portal ? 'portal_laenge' : 'laenge'] === 0) { $fehlt[] = vw_t($portal ? 'EINST.L_PORTAL_PASSWORT' : 'EINST.L_PASSWORT'); }
+    $b = array(gesund_b_konfig($kaputt));
+    if (count($fehlt) === 2) {
+        $b[] = $kaputt ? null : gesund_b_einrichten(vw_t('GESUND.ZUGANG'));
+    } else {
+        $b[] = gesund_b_fehlt($fehlt);
+        if (vw_zugang_da($cfg)) {
+            $gescheitert = gesund_dateialter($d . '/start_gescheitert');
+            $b[] = !is_file($d . '/soll_laufen') && !$laeuft && ($zu['grund'] ?? '') === 'BIBLIOTHEK_FEHLT'     // der Dienst nahm den Sollmerker selbst zurueck
+                && $gescheitert >= 0 && $zu_alter <= $gescheitert + 60
+                ? array(3, vw_t('GESUND.EINRICHTUNG')) : gesund_b_dienst($soll, $laeuft);
+        }
     }
-    $f['start_alter_s'] = $start > 0 ? max(0, $jetzt - $start) : -1;
-    $zu = json_decode((string) @file_get_contents($p['datadir'] . '/zustand.json'), true);
-    $zu = is_array($zu) ? $zu : array();
-    $zts = isset($zu['ts']) && is_numeric($zu['ts']) ? (int) $zu['ts'] : 0;
-    $zu_frisch = $zts > 0 && $zts >= $start;          // vom laufenden Dienst geschrieben, nicht von einem frueheren
-    $lox = json_decode((string) @file_get_contents($p['datadir'] . '/loxone.json'), true);
-    $lox = is_array($lox) ? $lox : array();
-    $f['takt_s'] = isset($cfg['intervall']) && is_numeric($cfg['intervall']) ? (int) $cfg['intervall'] : 300;
-    if ($zu_frisch && isset($zu['intervall']) && is_numeric($zu['intervall'])) {
-        $f['takt_s'] = (int) $zu['intervall'];
+    if ($bereit && $laeuft) {
+        $takt = max(60, vw_takt_wirksam($cfg), $frisch ? (int) ($zu['intervall'] ?? 0) : 0);
+        $grenze = max(3600, 6 * $takt);
+        $b[] = gesund_b_alter('LEBEN', $zu_alter, max(600, 3 * $takt), null, $seit);
+        $br = vw_anmeldebremse();
+        if ($br !== null && $br['lesbar'] && $br['stufe'] > 0 && $br['quelle'] === ($portal ? 'portal' : 'weconnect')) {
+            $b[] = array(4, sprintf(vw_t('GESUND.ABGEWIESEN'), $br['folge']));
+        }
+        $abruf = gesund_b_alter('ABRUF', $erfolg, $grenze, max(900, 3 * $takt), $seit);
+        $leer = $vor($zu['konto_leer_ts'] ?? 0);
+        $jetzt_leer = $frisch && ($zu['grund'] ?? '') === 'KEIN_FAHRZEUG';
+        if (!$bekannt && $jetzt_leer) {
+            $abruf = array(4, vw_t('GESUND.KONTO_LEER'));
+        } elseif (!$bekannt && $leer >= 0 && $leer <= max(10800, 6 * $takt)) {
+            $abruf = array(4, sprintf(vw_t('GESUND.KONTO_WAR_LEER'), gesund_dauer($leer)));
+        } elseif ($abruf !== null && $jetzt_leer) {
+            $abruf[1] .= ' ' . vw_t('GESUND.KEIN_FAHRZEUG_MEHR');
+        }
+        $b[] = $abruf;
+        $stumm = array();
+        foreach ($abruf === null ? $wagen : array() as $nr => $w) {
+            $a = $vor($w['ts'] ?? 0);
+            $a = $a < 0 ? $seit : ($seit < 0 ? $a : min($a, $seit));
+            if (empty($w['ok']) && $a > $grenze) { $stumm[] = sprintf(vw_t('GESUND.FAHRZEUG'), (int) $nr); }
+        }
+        $b[] = gesund_b_stumm($stumm);
+        $horcht = ($cfg['ladeempf_quelle'] !== 'haus' && $cfg['empf_thema'] !== '')
+            || (!empty($cfg['abfahrt_ein']) && $cfg['abfahrt_thema'] !== '') || vw_haus_quellen($cfg);
+        $getrennt = $horcht && isset($zu['horcher']) && !$zu['horcher']
+            && (trim((string) ($zu['horcher_grund'] ?? '')) !== '' || min($seit, gesund_dateialter($p['config'])) > 2 * $takt);
+        $b[] = $frisch && $getrennt ? array(4, vw_t('GESUND.HAUS_THEMEN')) : null;
     }
-    $lts = max($zts, $start);
-    $f['leben_alter_s'] = $lts > 0 ? max(0, $jetzt - $lts) : -1;
-    $ts = isset($lox['ts']) && is_numeric($lox['ts']) ? (int) $lox['ts'] : 0;
-    $f['erfolg_alter_s'] = $ts > 0 ? max(0, $jetzt - $ts) : -1;
-    $f['fahrzeuge'] = isset($lox['fahrzeuge']) && is_array($lox['fahrzeuge']) ? count($lox['fahrzeuge']) : 0;
-    $f['fehler_folge'] = ($zu_frisch && isset($zu['fehler_folge']) && is_numeric($zu['fehler_folge']))
-        ? (int) $zu['fehler_folge'] : 0;
-    $f['bekannt'] = (bool) json_decode((string) @file_get_contents($p['datadir'] . '.nummern.json'), true);
-    $lt = isset($zu['konto_leer_ts']) && is_numeric($zu['konto_leer_ts']) ? (int) $zu['konto_leer_ts'] : 0;
-    $f['leer_alter_s'] = $lt > 0 && $lt <= $jetzt ? $jetzt - $lt : -1;
-    $f['konto_leer'] = $zu_frisch && isset($zu['grund']) && $zu['grund'] === 'KEIN_FAHRZEUG';
-    $f['mqtt_ein'] = !empty($cfg['mqtt_ein']);
-    $f['gateway'] = vw_mqtt_zustand();
-    $f['broker_fehler'] = null;
-    if ($f['pid'] > 0 && $zu_frisch) {
-        $gr = isset($zu['horcher_grund']) ? trim((string) $zu['horcher_grund']) : '';
-        $f['broker_fehler'] = $gr !== '' && empty($zu['horcher']);
-    }
-    $f['v2'] = vw_v2_haken_lage($cfg);
-    $f['bruecke_soll'] = !empty($cfg['befehle_mqtt_ein']);
-    $f['bruecke_laeuft'] = null;
-    if ($f['bruecke_soll'] && vw_bruecke_laden()) {
-        $l = vw_bruecke_lage();
-        $f['bruecke_laeuft'] = $l[0] === true;
-    }
-    return $f;
+    $mqtt = !empty($cfg['mqtt_ein']);
+    return array('bereit' => $bereit, 'befunde' => $b, 'gut' => gesund_gut('ABRUF', $erfolg),
+        'mqtt' => $mqtt ? 'udp' : '', 'haken' => $mqtt && $bekannt ? vw_v2_haken($cfg) : null);
 }
 
 /**

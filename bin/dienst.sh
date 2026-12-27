@@ -141,6 +141,8 @@ PLOG="$LBHOMEDIR/log/plugins/$PNAME"
 PCONFIG="$LBHOMEDIR/config/plugins/$PNAME"
 PID="$PDATA/dienst.pid"
 SOLL="$PDATA/soll_laufen"
+# Merker des gescheiterten Starts (Unixzeit) fuer Healthcheck und Reiter Test.
+GESCHEITERT="$PDATA/start_gescheitert"
 LOGDATEI="$PLOG/vw.log"
 # Eigene Datei fuer alles, was NEBEN dem Protokoll anfaellt: Meldungen des
 # Starts und alles, was das Programm nach stderr schreibt, bevor sein
@@ -334,6 +336,11 @@ laeuft() {
     [ -n "$(dienste)" ]
 }
 
+start_gescheitert() {
+    mkdir -p "$PDATA" 2>/dev/null
+    { date +%s > "$GESCHEITERT"; } 2>/dev/null
+}
+
 starten() {
     # Die Marke steht VOR allem anderen - auch vor dem touch des Sollmerkers
     # weiter unten: solange sie gilt, wird nichts gestartet und nichts
@@ -342,7 +349,7 @@ starten() {
     # sitzt hier und nicht im case-Verteiler, damit sie fuer 'start',
     # 'restart' UND den Zweig 'waechter' gilt - alle drei fuehren hierher.
     if upgrade_laeuft; then
-        echo "Eine Aktualisierung dieses Plugins laeuft - es wird nichts gestartet."
+        echo "Eine Aktualisierung dieses Plugins laeuft - jetzt wird nichts gestartet. Lief der Dienst vorher und wurde er seitdem nicht angehalten, startet ihn die Installation am Ende selbst; sonst danach erneut starten."
         return 0
     fi
     if ! sperre_nehmen 0; then
@@ -359,10 +366,12 @@ starten() {
         # angelegt, sonst ginge die PID-Datei still verloren.
         ordner_anlegen
         echo "$ERSTE" > "$PID" 2>/dev/null
+        rm -f "$GESCHEITERT" "$PDATA.upgrade_anfang/merker/"*
         echo "laeuft bereits (PID $ERSTE)"
         return 0
     fi
     if [ ! -x "$PY" ]; then
+        start_gescheitert
         echo "FEHLER: virtuelle Python-Umgebung fehlt ($PY). Plugin neu installieren."
         return 1
     fi
@@ -391,7 +400,8 @@ starten() {
         return 1
     fi
     # Erst hier wird angelegt: nach der Markenpruefung und nach allen
-    # Vorbedingungen. Ein abgewiesener Start hinterlaesst damit nichts.
+    # Vorbedingungen. Ein abgewiesener Start hinterlaesst damit hoechstens den
+    # Merker start_gescheitert.
     ordner_anlegen
     # Die Ausgabe des Dienstes geht in die Startdatei, NICHT in das Protokoll:
     # dort schreibt allein der Handler des Programms. Beim Start gekappt, damit
@@ -410,11 +420,13 @@ starten() {
         # Neustartschleife, die 0.9.10 fuer den Fall der leeren
         # Zugangsdaten geschlossen hat.
         touch "$SOLL"
+        rm -f "$GESCHEITERT" "$PDATA.upgrade_anfang/merker/"*
         echo "gestartet (PID $(cat "$PID"))"
         return 0
     fi
     echo "FEHLER: Start fehlgeschlagen - siehe $STARTLOG und $LOGDATEI"
     rm -f "$PID"
+    start_gescheitert
     return 1
 }
 
@@ -425,7 +437,8 @@ anhalten() {
         echo "FEHLER: Ein anderer Aufruf haelt die Startsperre seit 45 s - es wurde nichts angehalten."
         return 1
     fi
-    rm -f "$SOLL"
+    rm -f "$SOLL" "$GESCHEITERT"
+    [ -n "${UPGD_LAEUFT:-}" ] || rm -f "$PDATA.upgrade_anfang/merker/"* "$PDATA.upgrade_daten/daten/soll_laufen" "$PCONFIG.lief_vorher"
     # ALLE eigenen Dienste, nicht nur den aus der PID-Datei.
     ZIEL=$(dienste)
     if [ -z "$ZIEL" ]; then
@@ -462,7 +475,12 @@ anhalten() {
 case "$1" in
     start)   starten ;;
     stop)    anhalten ;;
-    restart) anhalten; sleep 1; starten ;;
+    restart)
+        if upgrade_laeuft; then
+            echo "Eine Aktualisierung dieses Plugins laeuft - der Dienst wurde nicht angefasst. Lief er vorher und wurde er seitdem nicht angehalten, startet ihn die Installation am Ende selbst; sonst danach erneut starten."
+            exit 0
+        fi
+        anhalten; sleep 1; starten ;;
     status)
         LAUFEND=$(dienste)
         if [ -n "$LAUFEND" ]; then
