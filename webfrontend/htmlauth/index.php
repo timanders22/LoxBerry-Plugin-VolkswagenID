@@ -935,8 +935,7 @@ if ($vw_post && isset($_POST['bremse_aufheben'])) {
         $vw_meldungen[] = vw_e(vw_t('TEST.M_BREMSE_KEINE'));
     } else {
         vw_anmeldebremse_loeschen();
-        clearstatcache(true, vw_anmeldebremse_datei());
-        if (is_file(vw_anmeldebremse_datei())) {
+        if (vw_anmeldebremse() !== null) {
             $vw_stoerungen[] = vw_e(vw_t('TEST.M_BREMSE_FEHLER'));
         } else {
             vw_log_zeile(sprintf('Anmeldebremse: Pause von Hand aufgehoben (Reiter Test; vorher Stufe %d, %d Abweisungen in Folge).',

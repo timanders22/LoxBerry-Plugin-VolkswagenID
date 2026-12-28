@@ -104,6 +104,25 @@ if (is_array($vw_d) && isset($vw_d['frage']) && $vw_d['frage'] === 'regeln_heute
         . ';NACHT=' . (ansage_nachtruhe($vw_rg, time()) ? 1 : 0) . "\n";
     exit(0);
 }
+/* Die Frage des Dienstes, ob eine Ansage ueberhaupt jemand hoeren kann: Antwort EINE Zeile HOERBAR;AN=0|1, Rueckgabe 0. */
+if (is_array($vw_d) && isset($vw_d['frage']) && $vw_d['frage'] === 'hoerbar') {
+    $vw_kf = vw_config(false);
+    echo 'HOERBAR;AN=' . (ansage_hoerbar(vw_tts_von($vw_kf), vw_ansage_regeln($vw_kf), vw_ansage_k()) ? 1 : 0) . "\n";
+    exit(0);
+}
+/* "seit": der erste Versuch eines Auftrags. Blieb die Antwort aus, kommt er noch einmal; ging er schon hinaus oder wartet er im Modul,
+ * bleibt es dabei (Kennung SCHON). */
+$vw_seit = is_array($vw_d) && isset($vw_d['seit']) && is_int($vw_d['seit']) ? $vw_d['seit'] : 0;
+/* Die Frage des Dienstes nach vw_meld_nachholen(): nachholen 2 = die Stoerung wird gerade gelegt, 1 = sie haelt an, 0 = vorbei.
+ * Antwort EINE Zeile NACHHOLEN;WEG=<a, m, ma oder leer>;OFFEN=0|1 (1: eine Sperre haelt sie zurueck), Rueckgabe 0. */
+if (is_array($vw_d) && isset($vw_d['nachholen'], $vw_d['anlass'], $vw_d['nr']) && is_int($vw_d['nachholen']) && is_int($vw_d['nr'])
+    && is_string($vw_d['anlass']) && (isset(vw_ansage_anlaesse()[$vw_d['anlass']]) || array_key_exists($vw_d['anlass'], vw_meld_anlaesse()))) {
+    $vw_ns = $vw_d['anlass'] . '|' . $vw_d['nr'];
+    $vw_nw = vw_meld_nachholen($vw_ns, $vw_d['nachholen'], $vw_seit > 0 ? $vw_seit : time());
+    $vw_no = json_decode((string) @file_get_contents(meld_ort(vw_paths()['datadir'] . '/meldung_stand.json')), true);
+    echo 'NACHHOLEN;WEG=' . $vw_nw . ';OFFEN=' . (isset($vw_no['o'][$vw_ns]) ? 1 : 0) . "\n";
+    exit(0);
+}
 /* 0.9.54 (Entscheidung des Hausherrn 24.11.2026, F1 "Abloesen"): eine Meldung an SignalBot ueber das gemeinsame Modul -
  * der Dienst gibt Anlass, Fahrzeugnummer und Text; Haken, Sperre (60 min je Anlass und Fahrzeug), Bremse und Versand
  * stehen im Modul. Antwort EINE Zeile MELDUNG;REGEL=<r>;LAGE=<l>, Rueckgabe 0 (2 bei einem unbrauchbaren Auftrag). */
@@ -113,6 +132,10 @@ if (is_array($vw_d) && isset($vw_d['meldung']) && is_string($vw_d['meldung'])) {
     if (!array_key_exists($vw_ma, vw_meld_anlaesse()) || trim($vw_d['meldung']) === '' || strlen($vw_d['meldung']) > 2000) {
         echo "MELDUNG;REGEL=AUFRUF;LAGE=-\n";
         exit(2);
+    }
+    if (strpos(meld_seither($vw_ma . '|' . $vw_mn, $vw_seit, vw_paths()['datadir']), 'm') !== false) {
+        echo "MELDUNG;REGEL=SCHON;LAGE=-\n";
+        exit(0);
     }
     $vw_mr = vw_meld_senden(array(array('schluessel' => $vw_ma . '|' . $vw_mn, 'anlass' => $vw_ma, 'text' => $vw_d['meldung'])), vw_config(false));
     $vw_ml = (is_array($vw_mr) && is_array($vw_mr['q']) && isset($vw_mr['q']['lage'])) ? (string) $vw_mr['q']['lage'] : '-';
@@ -159,7 +182,11 @@ if ((string) $vw_ausgabe['mode'] === 'aus') {
     echo "ANSAGE;STAND=-1;ART=aus;KENNUNG=AUS;HTTP=0;ZEICHEN=0\n";
     exit(3);
 }
+if (strpos(meld_seither(($vw_d['anlass'] === 'kabel_vergessen' ? 'kabel' : $vw_d['anlass']) . '|' . $vw_d['nr'], $vw_seit, vw_paths()['datadir']), 'a') !== false) {
+    echo "ANSAGE;STAND=1;ART=gelegt;KENNUNG=SCHON;HTTP=0;ZEICHEN=0\n";
+    exit(0);
+}
 vw_ansage_token_pflegen($vw_kf);
-vw_ansage_legen(array(array('schluessel' => $vw_d['anlass'] . '|' . $vw_d['nr'], 'text' => $vw_text)));
+vw_ansage_legen(array(array('schluessel' => ($vw_d['anlass'] === 'kabel_vergessen' ? 'kabel' : $vw_d['anlass']) . '|' . $vw_d['nr'], 'text' => $vw_text)));
 echo 'ANSAGE;STAND=1;ART=gelegt;KENNUNG=GELEGT;HTTP=0;ZEICHEN=' . strlen((string) $vw_text) . "\n";
 exit(0);

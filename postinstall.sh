@@ -213,9 +213,9 @@ fi
 # Marke; was im neuen Datenordner schon liegt, wird nicht ueberschrieben.
 if [ "$UPG_MARKE" = 1 ] && [ -d "$RETTUNG" ] && [ ! -L "$RETTUNG" ]; then
     ZURUECK=""
-    # ladekosten.json, ansage_sperre.json, mqtt_praefixe.json: Nachtrag 3 (29.10.2026), wie in preupgrade.sh.
+    # ladekosten.json, mqtt_praefixe.json: Nachtrag 3 (29.10.2026), wie in preupgrade.sh.
     for f in token.json verlauf ladungen.csv fortschreibung.json ladung_mitschrift.json vorklima.json \
-             ladekosten.json ansage_sperre.json mqtt_praefixe.json; do
+             ladekosten.json mqtt_praefixe.json; do
         if { [ -e "$RETTUNG/$f" ] || [ -L "$RETTUNG/$f" ]; } && [ ! -e "$PDATA/$f" ]; then
             if [ -L "$RETTUNG/$f" ]; then
                 echo "<WARNING> $RETTUNG/$f ist ein Verweis - nicht zurueckgeholt."

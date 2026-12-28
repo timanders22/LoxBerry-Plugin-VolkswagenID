@@ -1102,11 +1102,11 @@ function vw_anmeldebremse_datei()
  */
 function vw_anmeldebremse()
 {
-    $f = vw_anmeldebremse_datei();
-    if (!is_file($f)) {
+    $t = meld_merker_lesen(vw_anmeldebremse_datei());
+    if ($t === '' && (!is_file(vw_anmeldebremse_datei()) || is_file(meld_merker_ersatz(vw_anmeldebremse_datei())))) {     // ein leerer Ersatz: aufgehoben
         return null;
     }
-    $d = vw_json_lesen($f);
+    $d = (array) json_decode($t, true);
     $zahl = function ($k) use ($d) {
         return (isset($d[$k]) && is_int($d[$k]) && $d[$k] >= 0) ? $d[$k] : -1;
     };
@@ -1135,8 +1135,7 @@ function vw_anmeldepause_bis()
 /** 0.9.50: die Anmeldebremse zuruecksetzen (Datei weg). */
 function vw_anmeldebremse_loeschen()
 {
-    $f = vw_anmeldebremse_datei();
-    return !is_file($f) || @unlink($f);
+    return meld_merker_schreiben(vw_anmeldebremse_datei(), '') !== '';
 }
 
 /**
@@ -3072,19 +3071,12 @@ function vw_ansage_warte($fn)
 {
     $d = vw_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -3180,11 +3172,11 @@ function vw_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function vw_ansage_senden($jetzt = null)
+function vw_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = vw_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = vw_ansage_warte(function ($alt) { return array(array(), $alt); });
@@ -3193,6 +3185,7 @@ function vw_ansage_senden($jetzt = null)
     foreach (is_array($l) ? $l : array() as $e) {
         if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= VW_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = vw_config(false);
         vw_ansage_token_pflegen($conf);
@@ -3204,12 +3197,14 @@ function vw_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { vw_ansage_protokoll('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             vw_ansage_protokoll('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && vw_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { vw_ansage_senden($jetzt, $noch - 1); }
     return $erg;
 }
 
@@ -4472,8 +4467,8 @@ if (!function_exists('vw_meld_block')) {
  *
  * Auftrag des Hausherrn 23.11.2026, Entscheidungen 23./24.11.2026: dieselben Anlaesse wie die Ansage, eigener Haken je
  * Anlass, ab Werk aus; Sperre, Bremse und Versand im Modul. Die Erkennung laeuft auch ohne Ausgabeart, wenn eine Meldung
- * eingeschaltet ist (vw_meld_aktiv()), und legt einen Anlass hin, wenn Ansage ODER Meldung ihn will
- * (vw_meld_will()); der Sender trennt die Wege wieder (vw_meld_nur_ansage()).
+ * eingeschaltet ist, und legt einen Anlass hin, wenn Ansage ODER Meldung ihn will;
+ * der Sender trennt die Wege wieder.
  */
 
 /** Die meldbaren Anlaesse: Name => Beschriftung (dieselben wie die Ansage). */
@@ -4503,44 +4498,23 @@ function vw_meld_block($cfg = null)
     return $b;
 }
 
-/** Die Beanstandungen eines gespeicherten Blocks (leer = gueltig). */
-function vw_meld_bean($cfg = null)
-{
-    if ($cfg === null) { $cfg = vw_config(false); }
-    list(, $f) = meld_block(vw_meld_aus_cfg($cfg), vw_meld_anlaesse(), vw_meld_haken_vorgabe());
-    return $f;
-}
-
-/** Ist irgendein Anlass zur Meldung eingeschaltet? Dann laeuft die Erkennung auch ohne Ausgabeart. */
-function vw_meld_aktiv($cfg = null)
-{
-    return meld_irgendein_an(vw_meld_block($cfg));
-}
-
-/** Will die Ansage ODER die Meldung diesen Anlass? */
-function vw_meld_will($a, $cfg = null)
-{
-    if ($cfg === null) { $cfg = vw_config(false); }
-    return vw_ansage_anlass_sprache($a, $cfg) || meld_anlass_an(vw_meld_block($cfg), (string) $a);
-}
-
 /** Der Kontext des Moduls: Datenordner (data/plugins/<ordner>, daraus der Absender) und Texte - wie bei der Ansage. */
 function vw_meld_k()
 {
     return vw_ansage_k();
 }
 
-/** Fuer die Ansage nur Eintraege, deren Ansage-Haken gesetzt ist; ein Eintrag ohne bekannten Anlass bleibt wie bisher. */
-function vw_meld_nur_ansage(array $l, $cfg = null)
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function vw_meld_nachholen($s, $stand, $jetzt)
 {
-    if ($cfg === null) { $cfg = vw_config(false); }
-    $anl = vw_meld_anlaesse();
-    $aus = array();
-    foreach ($l as $e) {
-        if (is_array($e) && array_key_exists(meld_anlass_von($e), $anl) && !vw_ansage_anlass_sprache(meld_anlass_von($e), $cfg)) { continue; }
-        $aus[] = $e;
-    }
-    return $aus;
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = vw_paths()['datadir'];
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($d, $s) {
+        $c = vw_config(false);
+        $a = strtok($s, '|');
+        return array('block' => vw_meld_block($c), 'm' => vw_meld_block($c)['sperre_min'], 'a' => vw_ansage_regeln($c)['sperre_min'], 'ordner' => $d,
+            'ansage' => !empty($c['ansage_' . ($a === 'kabel' ? 'kabel_vergessen' : $a)]) && ansage_hoerbar(vw_tts_von($c), vw_ansage_regeln($c), vw_ansage_k()));
+    });
 }
 
 /** Die Eintraege an SignalBot melden. Protokoll: eine Zeile, wenn gesendet oder gescheitert (nie der Text). */
@@ -4564,19 +4538,4 @@ function vw_meld_test()
     return $r;
 }
 
-/** Der Block im Einstellungsformular (unter den Ansage-Regeln, im selben Formular), mit Lage und Knopf. */
-function vw_meld_form_html($cfg = null)
-{
-    if ($cfg === null) { $cfg = vw_config(false); }
-    $e = function ($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); };
-    $k = vw_meld_k();
-    $o = array();
-    $o[] = '<h3>' . $e(meld_t('TITEL', $k)) . '</h3>';
-    $o[] = meld_formular_html(vw_meld_block($cfg), vw_meld_anlaesse(), array(), $k);
-    list(, $lage) = meld_pruefzeile(vw_meld_block($cfg), vw_meld_bean($cfg), $k);
-    $o[] = '<div class="sm-hilfe">' . $e(meld_t('F_TEST', $k) . ' ' . $lage) . '</div>';
-    $o[] = '<div class="sm-knopfreihe"><button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="meld_test" value="1">'
-         . $e(meld_t('K_TEST', $k)) . '</button></div>';
-    return implode("\n", $o) . "\n";
-}
 }
